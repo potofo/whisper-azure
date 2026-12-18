@@ -1,0 +1,63 @@
+name: 'Gemini Review'
+
+# Reviews a pull request with the Gemini API (.github/scripts/gemini_review.py).
+#   - automatically when a non-draft pull request is opened, reopened or marked ready
+#     (not for Dependabot pull requests: they get no Actions secrets)
+#   - on demand when an owner/member/collaborator comments "/gemini-review"
+#     on a pull request (text after the command is passed as an extra request)
+# Comment-triggered runs use the workflow on the default branch.
+
+on:
+  pull_request:
+    types:
+      - 'opened'
+      - 'reopened'
+      - 'ready_for_review'
+  issue_comment:
+    types:
+      - 'created'
+
+concurrency:
+  group: 'gemini-review-${{ github.event.pull_request.number || github.event.issue.number }}'
+  cancel-in-progress: true
+
+permissions:
+  contents: 'read'
+  pull-requests: 'write'
+
+jobs:
+  review:
+    if: |-
+      (
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.draft == false &&
+        github.event.pull_request.head.repo.fork == false &&
+        github.event.pull_request.user.login != 'dependabot[bot]'
+      ) || (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        github.event.sender.type == 'User' &&
+        startsWith(github.event.comment.body, '/gemini-review') &&
+        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+      )
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 10
+    steps:
+      - name: 'Checkout review script'
+        uses: 'actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8' # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: '.github/scripts'
+
+      - name: 'Run Gemini review'
+        env:
+          GEMINI_API_KEY: '${{ secrets.GEMINI_API_KEY }}'
+          GITHUB_TOKEN: '${{ github.token }}'
+          GEMINI_MODEL: '${{ vars.GEMINI_MODEL }}'
+          THINKING_LEVEL: '${{ vars.THINKING_LEVEL }}'
+          REPOSITORY: '${{ github.repository }}'
+          PR_NUMBER: '${{ github.event.pull_request.number || github.event.issue.number }}'
+          COMMENT_BODY: '${{ github.event.comment.body }}'
+        run: |-
+          export EXTRA_REQUEST="${COMMENT_BODY#/gemini-review}"
+          python3 .github/scripts/gemini_review.py
